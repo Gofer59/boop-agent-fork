@@ -120,17 +120,25 @@ export function startTypingLoop(toNumber: string): () => void {
   return () => clearInterval(timer);
 }
 
-// Verify an HMAC-SHA256 signature against the raw request body.
+// Verify an HMAC-SHA256 signature against the raw request body bytes.
 // Returns true if the secret is unset (dev-mode passthrough) OR the signature matches.
-function verifyWebhookSignature(secret: string | undefined, req: express.Request): boolean {
+// Computes HMAC against rawBody (Buffer captured before JSON parsing) when available;
+// falls back to JSON.stringify(req.body) for local environments that skip rawCapture.
+function verifyWebhookSignature(
+  secret: string | undefined,
+  req: express.Request & { rawBody?: Buffer },
+): boolean {
   if (!secret) return true; // no secret configured → dev passthrough
   const sig = req.headers["x-sendblue-signature"] ?? req.headers["x-webhook-signature"];
   if (!sig || typeof sig !== "string") return false;
-  const expected = createHmac("sha256", secret)
-    .update(JSON.stringify(req.body))
-    .digest("hex");
+  const payload: Buffer | string = req.rawBody ?? JSON.stringify(req.body);
+  const expected = createHmac("sha256", secret).update(payload).digest("hex");
+  // Constant-time comparison requires equal-length buffers.
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return false;
   try {
-    return timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+    return timingSafeEqual(sigBuf, expBuf);
   } catch {
     return false;
   }

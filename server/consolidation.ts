@@ -159,9 +159,14 @@ async function runLlm(
   const started = Date.now();
 
   // Try local LLM first if configured — consumes zero Max-plan quota.
+  // Reject empty or whitespace-only responses so a flaky local server doesn't
+  // silently short-circuit the SDK fallback with an empty consolidation payload.
   const local = await runLlmLocal(systemPrompt, userPrompt);
-  if (local !== null) {
+  if (local !== null && local.trim() !== "") {
     return { buffer: local, usage: { ...EMPTY_USAGE }, durationMs: Date.now() - started };
+  }
+  if (local !== null) {
+    console.warn("[consolidation] local LLM returned empty response — falling back to SDK");
   }
 
   let buffer = "";
@@ -172,7 +177,7 @@ async function runLlm(
       systemPrompt,
       model,
       // Each consolidation phase is a single-shot JSON call — no tool loops needed.
-      maxTurns: parseInt(process.env.BOOP_CONSOLIDATION_MAX_TURNS ?? "1"),
+      maxTurns: parseInt(process.env.BOOP_CONSOLIDATION_MAX_TURNS ?? "1", 10),
       permissionMode: "bypassPermissions",
     },
   })) {
@@ -231,7 +236,7 @@ export async function runConsolidation(trigger = "scheduled"): Promise<{
   let pruned = 0;
 
   try {
-    const batchSize = parseInt(process.env.BOOP_CONSOLIDATION_BATCH ?? "50");
+    const batchSize = parseInt(process.env.BOOP_CONSOLIDATION_BATCH ?? "50", 10);
     const memories = await convex.query(api.memoryRecords.list, {
       lifecycle: "active",
       limit: batchSize,

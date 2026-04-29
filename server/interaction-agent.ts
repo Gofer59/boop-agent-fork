@@ -226,7 +226,7 @@ export async function handleUserMessage(opts: HandleOpts): Promise<string> {
             conversationId: opts.conversationId,
             name: args.name,
           });
-          const maxChars = parseInt(process.env.BOOP_SPAWN_RESULT_MAX_CHARS ?? "3000");
+          const maxChars = parseInt(process.env.BOOP_SPAWN_RESULT_MAX_CHARS ?? "3000", 10);
           const resultBody =
             res.result.length > maxChars
               ? res.result.slice(0, maxChars) +
@@ -276,7 +276,7 @@ export async function handleUserMessage(opts: HandleOpts): Promise<string> {
       options: {
         systemPrompt,
         model: requestedModel,
-        maxTurns: parseInt(process.env.BOOP_DISPATCHER_MAX_TURNS ?? "4"),
+        maxTurns: parseInt(process.env.BOOP_DISPATCHER_MAX_TURNS ?? "4", 10),
         mcpServers: {
           "boop-memory": memoryServer,
           "boop-spawn": spawnServer,

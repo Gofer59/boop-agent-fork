@@ -8,7 +8,7 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 
 function ttlMs(): number {
-  const sec = parseInt(process.env.BOOP_TOOL_CACHE_TTL_SEC ?? "300");
+  const sec = parseInt(process.env.BOOP_TOOL_CACHE_TTL_SEC ?? "300", 10);
   return sec * 1000;
 }
 

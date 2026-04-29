@@ -35,11 +35,19 @@ async function main() {
 
   const app = express();
   app.use(cors());
-  // Composio webhook receiver must read raw bytes for HMAC verification, so
-  // its body parser is mounted BEFORE the global express.json. Without this
-  // ordering the JSON parser consumes the stream first and the raw buffer
-  // arrives empty.
-  app.use("/composio/webhook", express.raw({ type: "application/json", limit: "2mb" }));
+  // Both Composio and Sendblue webhook receivers need raw bytes for HMAC
+  // verification. Mount their body parsers BEFORE the global express.json so
+  // the JSON parser doesn't consume the stream first. The raw buffer is
+  // attached to req as rawBody so the signature verifier can access it.
+  const rawCapture = express.raw({
+    type: "application/json",
+    limit: "2mb",
+    verify: (req: express.Request & { rawBody?: Buffer }, _res, buf) => {
+      req.rawBody = buf;
+    },
+  });
+  app.use("/composio/webhook", rawCapture);
+  app.use("/sendblue/webhook", rawCapture);
   app.use(express.json({ limit: "2mb" }));
 
   app.get("/health", (_req, res) => {

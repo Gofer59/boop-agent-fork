@@ -145,13 +145,13 @@ For an established-user baseline (50 memories, daily consolidation amortized):
 | 5 | **maxTurns=1 on consolidation** | 3,000–6,000 (prevents retry turns) | 0.5h | Low | ★★★★ | ✅ Implemented |
 | 6 | **Consolidation batch cap=50** | 4,650 amortized (daily consolidation savings) | 0.5h | Low | ★★★ | ✅ Implemented |
 | 7 | **Local LLM for consolidation** | 9,000–18,000 per consolidation run (total phase bypass) | 3h | Medium | ★★★★★ | ✅ Hook added (needs llama-server) |
-| 8 | **Tool TTL cache (server/tool-cache.ts)** | 500–5,000 (dedup calendar/email lookups within 5 min) | 2h | Low | ★★★ | ✅ Implemented (hook; not wired to Composio yet — see note) |
+| 8 | **Tool TTL cache (server/tool-cache.ts)** | **0 in current fork** (stub implemented; not yet wired to Composio dispatch. Potential: 500–5,000 when wired.) | 4h more | Low | ★★★ (potential) | ⚠️ Stub only — see note |
 | 9 | **Prompt caching via cache_control** | 0 via SDK (SDK does not expose cache_control; cross-call caching not available with fresh-session pattern) | N/A | N/A | ✅ Investigated — NOT FEASIBLE | ❌ Blocked by SDK |
 | 10 | **max_tokens per response** | 0–8,000 (SDK does not expose max_tokens) | N/A | N/A | ★★★★ theoretically | ❌ Blocked by SDK |
 | 11 | **Batch API** | 0 (API-key-only per Context7 — not available on subscription session) | N/A | N/A | — | ❌ Excluded |
 | 12 | **Opus block** | 0–50,000 (prevents accidental Opus selection; Opus ~10× cost vs Sonnet per token) | 0.5h | Low | ★★★★★ | ✅ Implemented |
 
-**Note on tool TTL cache:** `server/tool-cache.ts` is implemented and provides `getCached`/`setCached`/`isWriteTool`. It is not yet wired into the Composio tool dispatch in `execution-agent.ts` because the Composio SDK hooks are in `@composio/claude-agent-sdk` which handles tool calls transparently. Wiring requires intercepting at the MCP tool layer. This is left as a follow-on task.
+**Note on tool TTL cache (M4 from audit):** `server/tool-cache.ts` provides `getCached`/`setCached`/`isWriteTool` and is tested in isolation, but has **no callers yet**. The Composio tool dispatch is handled transparently inside `@composio/claude-agent-sdk`'s MCP server, making interception non-trivial. Token savings for row 8 are therefore **$0 in the current fork**. The file is provided as a ready-to-wire module for a `cost-cut-v2` effort that wraps the Composio MCP server's tool callbacks. Do not count the 500–5,000 token savings until the wiring commit lands.
 
 †Token savings are per §0.7 10-turn session except where noted as daily/amortized.
 

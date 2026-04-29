@@ -54,7 +54,8 @@ export async function getRuntimeModel(): Promise<string> {
   let final = stored && KNOWN_MODELS.has(stored) ? stored : envFallback();
   // Block Opus on this fork — it consumes Max-plan quota far faster than Sonnet.
   // Users who need Opus should remove this guard explicitly.
-  if (final.includes("opus")) {
+  // Case-insensitive: covers "claude-Opus-4-7" written directly to Convex dashboard.
+  if (final.toLowerCase().includes("opus")) {
     console.warn(`[runtime-config] Opus blocked in this fork — falling back to Sonnet.`);
     final = "claude-sonnet-4-6";
   }
