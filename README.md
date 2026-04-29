@@ -1,3 +1,12 @@
+> **This is a security-hardened, quota-optimised fork of [raroque/boop-agent](https://github.com/raroque/boop-agent).**
+> Branch: `cost-cut-v1` · Fork: `Gofer59/boop-agent-fork`
+>
+> Key differences from upstream: subscription-only auth (no `ANTHROPIC_API_KEY` ever),
+> Sendblue HMAC webhook validation, Haiku dispatcher, `maxTurns` caps, spawn result
+> truncation, and a consolidation batch cap. See [§ Fork changes](#fork-changes) below.
+
+---
+
 <p align="center">
   <img src="assets/boop.gif" alt="Boop" width="220" />
 </p>
@@ -574,7 +583,7 @@ Every release lists additions under [CHANGELOG.md](./CHANGELOG.md), with `[BREAK
 - The server exposes `POST /chat` with `{ conversationId, content }` — curl or a tiny client can drive the agent directly, no iMessage required.
 
 **Claude SDK says no credentials.**
-- Run `claude` once and sign in, or set `ANTHROPIC_API_KEY` in `.env.local`.
+- Run `claude` once and sign in. This fork does NOT use `ANTHROPIC_API_KEY` — do not set it.
 
 **"Cannot send messages to self" / "missing required parameter: from_number".**
 - `SENDBLUE_FROM_NUMBER` is set to your personal cell instead of your Sendblue-provisioned number. Run `npm run sendblue:sync` to pull the correct number from `sendblue lines` and write it to `.env.local`.
@@ -587,3 +596,130 @@ Every release lists additions under [CHANGELOG.md](./CHANGELOG.md), with `[BREAK
 ## License
 
 MIT. Build whatever you want on top of this.
+
+---
+
+## Fork changes
+
+> This section documents everything that differs from [`raroque/boop-agent`](https://github.com/raroque/boop-agent).
+> Upstream documentation above is unchanged.
+
+### Why this fork exists
+
+The upstream README notes: *"Not optimised for cost or security. Use at your own risk."* This fork addresses both for users running Boop on a **Claude Code Max subscription** — where every Claude call routes through the `claude` CLI session and Anthropic billing is $0, but the rate-limit window is shared with all other Claude Code work on that subscription.
+
+Goals:
+- **Zero metered Anthropic billing** — `ANTHROPIC_API_KEY` is explicitly blocked.
+- **Quota headroom** — reduce tokens-per-session so more of the Max plan rate window is available for other Claude Code work.
+- **Security hardening** — Sendblue webhook signature verification, Opus guard.
+
+---
+
+### Security changes
+
+| # | Finding | Severity | Fix |
+|---|---------|----------|-----|
+| Y1 | `ANTHROPIC_API_KEY` in `.env.example` encouraged bypassing subscription | HIGH | Line removed. Boot-time guard in `server/env-setup.ts` detects and unsets the key if found in the environment before any SDK module loads. |
+| Y2 | `/sendblue/webhook` accepted all POSTs with no signature validation | HIGH | HMAC-SHA256 verification added (`verifyWebhookSignature`). Computed against raw request bytes. Set `SENDBLUE_WEBHOOK_SECRET` in `.env.local` + Sendblue dashboard to enable; omitting it logs a one-time warning and passes through (dev mode). |
+| Y3 | Opus accessible via `set_model opus` iMessage command — ~10× quota cost vs Sonnet | MEDIUM | Blocked at both write time (`setRuntimeModel` refuses to persist Opus, case-insensitive) and read time (`getRuntimeModel` re-validates cache hits). |
+| Y4 | Express endpoints (`/chat`, `/consolidate`, `/agents/*`) have no auth | LOW | Intentional — local-only personal-assistant design. Documented, not mitigated. |
+| Y5 | Consolidation adversary used stale model ID `claude-haiku-4-5` | LOW | Fixed to `claude-haiku-4-5-20251001`. |
+
+**No RED findings.** `npm audit` clean. No hardcoded secrets. No `eval`/`exec`.
+
+---
+
+### Quota optimisation
+
+#### What changed vs upstream
+
+| Change | File | Default | Env var to override |
+|--------|------|---------|-------------------|
+| Dispatcher uses Haiku instead of Sonnet | `server/interaction-agent.ts` | `claude-haiku-4-5-20251001` | `BOOP_DISPATCHER_MODEL` |
+| `maxTurns: 4` cap on dispatcher | `server/interaction-agent.ts` | 4 | `BOOP_DISPATCHER_MAX_TURNS` |
+| `maxTurns: 8` cap on execution agent | `server/execution-agent.ts` | 8 | `BOOP_EXECUTION_MAX_TURNS` |
+| `maxTurns: 1` cap on each consolidation phase | `server/consolidation.ts` | 1 | `BOOP_CONSOLIDATION_MAX_TURNS` |
+| Sub-agent result truncated before dispatcher re-injection | `server/interaction-agent.ts` | 3000 chars | `BOOP_SPAWN_RESULT_MAX_CHARS` |
+| Consolidation memory batch capped (was hardcoded 150) | `server/consolidation.ts` | 50 | `BOOP_CONSOLIDATION_BATCH` |
+| Local LLM hook for consolidation (0 quota when active) | `server/consolidation.ts` | off | `BOOP_LOCAL_LLM_URL`, `BOOP_LOCAL_LLM_MODEL` |
+| Tool-result TTL cache module (stub — not yet wired) | `server/tool-cache.ts` | 300 s | `BOOP_TOOL_CACHE_TTL_SEC` |
+
+#### SDK constraints (why 10× wasn't reached)
+
+`@anthropic-ai/claude-agent-sdk` v0.1.77 does **not** expose `max_tokens` or `cache_control` in its `Options` type. Cross-call prompt caching is also unavailable because each `query()` call opens a fresh Claude Code session. The Batch API requires an API key and is excluded. These constraints are documented in `boop-agent-report.md §4`.
+
+**Fresh 10-turn session:** ~1.1× improvement (spawn truncation + `maxTurns` prevent runaway output).  
+**Established user (50+ memories, daily consolidation):** ~3–5× improvement (batch cap dominates).  
+**With local LLM active (`BOOP_LOCAL_LLM_URL` set):** consolidation phases consume 0 Max-plan quota — largest single lever.
+
+To reach ≥10× without an API key, the next step is SDK session `resume` mode — pass `resume: lastSessionId` to `query()` across dispatcher turns so the Claude Code process reuses its context instead of paying system-prompt overhead on every call. Tracked as `cost-cut-v2`.
+
+---
+
+### Install (fork-specific steps)
+
+Identical to upstream **except**:
+
+1. Clone this fork, not the upstream:
+   ```bash
+   git clone https://github.com/Gofer59/boop-agent-fork.git
+   cd boop-agent-fork
+   git checkout cost-cut-v1
+   ```
+
+2. **Do not set `ANTHROPIC_API_KEY`** anywhere. Authenticate with the Claude CLI instead:
+   ```bash
+   npm install
+   npm install -g @anthropic-ai/claude-code   # one-time
+   claude                                       # sign in to Max plan, Ctrl-C
+   npm run setup                                # generates .env.local
+   ```
+
+3. Add fork-specific variables to `.env.local` (all optional — defaults are safe):
+   ```bash
+   # Webhook security (recommended for production):
+   # Generate: openssl rand -hex 32
+   # Paste same value in Sendblue dashboard → webhook settings
+   SENDBLUE_WEBHOOK_SECRET=<your_secret>
+
+   # Model overrides (defaults shown):
+   # BOOP_DISPATCHER_MODEL=claude-haiku-4-5-20251001
+   # BOOP_MODEL=claude-sonnet-4-6
+
+   # Quota knobs:
+   # BOOP_DISPATCHER_MAX_TURNS=4
+   # BOOP_EXECUTION_MAX_TURNS=8
+   # BOOP_CONSOLIDATION_MAX_TURNS=1
+   # BOOP_CONSOLIDATION_BATCH=50
+   # BOOP_SPAWN_RESULT_MAX_CHARS=3000
+   # BOOP_TOOL_CACHE_TTL_SEC=300
+
+   # Local LLM for consolidation (saves Max-plan quota entirely for those phases):
+   # BOOP_LOCAL_LLM_URL=http://localhost:11434/v1
+   # BOOP_LOCAL_LLM_MODEL=llama3.1:8b
+   ```
+
+4. Start normally:
+   ```bash
+   npm run dev   # server :3456, dashboard :5173
+   ```
+
+---
+
+### Commits on `cost-cut-v1`
+
+| Commit | Description |
+|--------|-------------|
+| `dcdd96a` | `feat(security)`: subscription lock, Sendblue HMAC, Opus block |
+| `c509f0d` | `feat(quota)`: Haiku dispatcher, `maxTurns` caps, spawn result truncation |
+| `b5d64e4` | `feat(quota)`: consolidation batch cap, local LLM hook, tool TTL cache |
+| `3a8b235` | `docs`: `boop-agent-report.md` (§1–§5), `boop-agent-runner.prompt.md` |
+| `bda54b9` | `fix(audit)`: HMAC raw-body bytes, `parseInt` radix, empty local-LLM guard, case-insensitive Opus |
+| `a429f9b` | `fix(critical)`: Sendblue Buffer body parsing, Opus write-time block + cache re-validation |
+
+---
+
+### Deliverables
+
+- **`boop-agent-report.md`** — full security triage (§1), install delta (§2), memory-system tweaks with before/after estimates (§3), quota-reduction matrix (§4), projected per-session token footprint with honest math (§5).
+- **`boop-agent-runner.prompt.md`** — self-contained re-run prompt. Embed as a Claude Code prompt on a fresh machine to reproduce the entire fork workflow. Includes §0 upstream facts and a MAX SUBSCRIPTION ONLY banner.
