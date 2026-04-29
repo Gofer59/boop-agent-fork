@@ -1,4 +1,5 @@
 import express from "express";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { api } from "../convex/_generated/api.js";
 import { convex } from "./convex-client.js";
 import { handleUserMessage } from "./interaction-agent.js";
@@ -119,10 +120,38 @@ export function startTypingLoop(toNumber: string): () => void {
   return () => clearInterval(timer);
 }
 
+// Verify an HMAC-SHA256 signature against the raw request body.
+// Returns true if the secret is unset (dev-mode passthrough) OR the signature matches.
+function verifyWebhookSignature(secret: string | undefined, req: express.Request): boolean {
+  if (!secret) return true; // no secret configured → dev passthrough
+  const sig = req.headers["x-sendblue-signature"] ?? req.headers["x-webhook-signature"];
+  if (!sig || typeof sig !== "string") return false;
+  const expected = createHmac("sha256", secret)
+    .update(JSON.stringify(req.body))
+    .digest("hex");
+  try {
+    return timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  } catch {
+    return false;
+  }
+}
+
 export function createSendblueRouter(): express.Router {
   const router = express.Router();
+  const webhookSecret = process.env.SENDBLUE_WEBHOOK_SECRET;
+  if (!webhookSecret) {
+    console.warn(
+      "[sendblue] SENDBLUE_WEBHOOK_SECRET not set — webhook accepts all POSTs. " +
+        "Set it in .env.local and in your Sendblue dashboard for production.",
+    );
+  }
 
   router.post("/webhook", async (req, res) => {
+    if (!verifyWebhookSignature(webhookSecret, req)) {
+      console.warn("[sendblue] webhook signature mismatch — request rejected");
+      res.status(401).json({ error: "invalid signature" });
+      return;
+    }
     const { content, from_number, is_outbound, message_handle } = req.body ?? {};
     if (is_outbound || !content || !from_number) {
       res.json({ ok: true, skipped: true });

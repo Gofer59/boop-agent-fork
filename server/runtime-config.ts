@@ -32,6 +32,13 @@ function envFallback(): string {
   return process.env.BOOP_MODEL ?? "claude-sonnet-4-6";
 }
 
+// Returns the model for the lightweight dispatcher agent.
+// Deliberately separate from getRuntimeModel() so iMessage `set_model` only
+// affects the execution/judge layer, not the dispatch routing.
+export function getDispatcherModel(): string {
+  return process.env.BOOP_DISPATCHER_MODEL ?? "claude-haiku-4-5-20251001";
+}
+
 export async function getRuntimeModel(): Promise<string> {
   if (cached && Date.now() - cached.at < MODEL_TTL_MS) return cached.value;
   let stored: string | null = null;
@@ -44,7 +51,13 @@ export async function getRuntimeModel(): Promise<string> {
   // settings table is also writable via the Convex dashboard and other
   // mutations, and a bad value here would surface as an opaque SDK 4xx on the
   // next turn instead of falling back gracefully.
-  const final = stored && KNOWN_MODELS.has(stored) ? stored : envFallback();
+  let final = stored && KNOWN_MODELS.has(stored) ? stored : envFallback();
+  // Block Opus on this fork — it consumes Max-plan quota far faster than Sonnet.
+  // Users who need Opus should remove this guard explicitly.
+  if (final.includes("opus")) {
+    console.warn(`[runtime-config] Opus blocked in this fork — falling back to Sonnet.`);
+    final = "claude-sonnet-4-6";
+  }
   cached = { at: Date.now(), value: final };
   return final;
 }

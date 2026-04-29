@@ -1,5 +1,16 @@
 # Contributing
 
+## API Key Policy (fork-specific)
+
+This fork routes **all Claude calls through the Claude Code Max subscription session**. There is no `ANTHROPIC_API_KEY` — ever.
+
+- Do NOT add `ANTHROPIC_API_KEY` to `.env.local`, shell profiles, CI secrets, or any other env source.
+- The server explicitly detects and unsets `ANTHROPIC_API_KEY` at startup and logs a warning if it finds one.
+- If you see Anthropic metered-API usage in the Console, you have a key leak somewhere — check your shell, Docker env, CI, and any process manager configs.
+- Embeddings (`VOYAGE_API_KEY`, `OPENAI_API_KEY`) are separate non-Anthropic services and are fine to set.
+
+Authenticate once with `claude` (the Claude Code CLI) and the server will use that session automatically.
+
 Boop is a small personal-agent template. The codebase stays tight because that's the whole point — it should be small enough to read cover-to-cover in an afternoon and fork without fear.
 
 ## What lands in source
