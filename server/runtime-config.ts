@@ -40,7 +40,11 @@ export function getDispatcherModel(): string {
 }
 
 export async function getRuntimeModel(): Promise<string> {
-  if (cached && Date.now() - cached.at < MODEL_TTL_MS) return cached.value;
+  // Re-validate cached entry — it could pre-date this fork's Opus block deployment.
+  if (cached && Date.now() - cached.at < MODEL_TTL_MS) {
+    if (!cached.value.toLowerCase().includes("opus")) return cached.value;
+    cached = null; // invalidate stale Opus entry; fall through to re-read
+  }
   let stored: string | null = null;
   try {
     stored = await convex.query(api.settings.get, { key: MODEL_KEY });
@@ -64,6 +68,13 @@ export async function getRuntimeModel(): Promise<string> {
 }
 
 export async function setRuntimeModel(model: string): Promise<void> {
+  // Block Opus at write time — prevents the 30-second cache-bypass window.
+  if (model.toLowerCase().includes("opus")) {
+    console.warn(
+      `[runtime-config] Opus blocked in this fork — set_model("${model}") ignored. Use sonnet or haiku.`,
+    );
+    return;
+  }
   await convex.mutation(api.settings.set, { key: MODEL_KEY, value: model });
   cached = { at: Date.now(), value: model };
 }

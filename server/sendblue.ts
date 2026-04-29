@@ -154,13 +154,25 @@ export function createSendblueRouter(): express.Router {
     );
   }
 
-  router.post("/webhook", async (req, res) => {
+  router.post("/webhook", async (req: express.Request & { rawBody?: Buffer }, res) => {
     if (!verifyWebhookSignature(webhookSecret, req)) {
       console.warn("[sendblue] webhook signature mismatch — request rejected");
       res.status(401).json({ error: "invalid signature" });
       return;
     }
-    const { content, from_number, is_outbound, message_handle } = req.body ?? {};
+    // When express.raw() mounts before express.json(), req.body is a Buffer.
+    // Parse it here so the downstream handler always sees a plain object.
+    let parsedBody: Record<string, unknown>;
+    try {
+      parsedBody =
+        Buffer.isBuffer(req.body)
+          ? (JSON.parse(req.body.toString("utf-8")) as Record<string, unknown>)
+          : (req.body as Record<string, unknown> | null) ?? {};
+    } catch {
+      res.status(400).json({ error: "invalid JSON body" });
+      return;
+    }
+    const { content, from_number, is_outbound, message_handle } = parsedBody;
     if (is_outbound || !content || !from_number) {
       res.json({ ok: true, skipped: true });
       return;
