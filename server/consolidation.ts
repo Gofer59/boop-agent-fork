@@ -112,12 +112,58 @@ interface Applied {
   summary: string;
 }
 
+// Optional local-LLM path for consolidation phases.
+// When BOOP_LOCAL_LLM_URL is set and the endpoint is reachable, consolidation
+// calls route there (OpenAI-compatible /chat/completions). This consumes zero
+// Max-plan quota for those phases. Gracefully falls back to the SDK if the
+// local LLM is unreachable or returns an error.
+async function runLlmLocal(
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<string | null> {
+  const url = process.env.BOOP_LOCAL_LLM_URL;
+  if (!url) return null;
+  const model = process.env.BOOP_LOCAL_LLM_MODEL ?? "llama3.1:8b";
+  try {
+    const res = await fetch(`${url.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        temperature: 0,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      console.warn(`[consolidation] local LLM returned ${res.status} — falling back to SDK`);
+      return null;
+    }
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    return data?.choices?.[0]?.message?.content ?? null;
+  } catch (err) {
+    console.warn("[consolidation] local LLM unreachable — falling back to SDK:", err);
+    return null;
+  }
+}
+
 async function runLlm(
   systemPrompt: string,
   userPrompt: string,
   model: string = DEFAULT_MODEL,
 ): Promise<{ buffer: string; usage: UsageTotals; durationMs: number }> {
   const started = Date.now();
+
+  // Try local LLM first if configured — consumes zero Max-plan quota.
+  const local = await runLlmLocal(systemPrompt, userPrompt);
+  if (local !== null) {
+    return { buffer: local, usage: { ...EMPTY_USAGE }, durationMs: Date.now() - started };
+  }
+
   let buffer = "";
   let usage: UsageTotals = { ...EMPTY_USAGE };
   for await (const msg of query({
@@ -185,9 +231,10 @@ export async function runConsolidation(trigger = "scheduled"): Promise<{
   let pruned = 0;
 
   try {
+    const batchSize = parseInt(process.env.BOOP_CONSOLIDATION_BATCH ?? "50");
     const memories = await convex.query(api.memoryRecords.list, {
       lifecycle: "active",
-      limit: 150,
+      limit: batchSize,
     });
     broadcast("consolidation_phase", { runId, phase: "loaded", memoriesCount: memories.length });
     if (memories.length < 6) {
