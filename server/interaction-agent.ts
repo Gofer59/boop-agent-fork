@@ -8,7 +8,7 @@ import { availableIntegrations, spawnExecutionAgent } from "./execution-agent.js
 import { createAutomationMcp } from "./automation-tools.js";
 import { createDraftDecisionMcp } from "./draft-tools.js";
 import { createSelfMcp } from "./self-tools.js";
-import { getRuntimeModel } from "./runtime-config.js";
+import { getDispatcherModel } from "./runtime-config.js";
 import { broadcast } from "./broadcast.js";
 import { sendImessage } from "./sendblue.js";
 import { aggregateUsageFromResult, EMPTY_USAGE, type UsageTotals } from "./usage.js";
@@ -226,11 +226,17 @@ export async function handleUserMessage(opts: HandleOpts): Promise<string> {
             conversationId: opts.conversationId,
             name: args.name,
           });
+          const maxChars = parseInt(process.env.BOOP_SPAWN_RESULT_MAX_CHARS ?? "3000");
+          const resultBody =
+            res.result.length > maxChars
+              ? res.result.slice(0, maxChars) +
+                `\n…[truncated — ${res.result.length - maxChars} chars omitted]`
+              : res.result;
           return {
             content: [
               {
                 type: "text" as const,
-                text: `[agent ${res.agentId} ${res.status}]\n\n${res.result}`,
+                text: `[agent ${res.agentId} ${res.status}]\n\n${resultBody}`,
               },
             ],
           };
@@ -261,7 +267,7 @@ export async function handleUserMessage(opts: HandleOpts): Promise<string> {
   const log = (msg: string) => console.log(`[turn ${tag}] ${msg}`);
 
   const turnStart = Date.now();
-  const requestedModel = await getRuntimeModel();
+  const requestedModel = getDispatcherModel();
   let reply = "";
   let usage: UsageTotals = { ...EMPTY_USAGE };
   try {
@@ -270,6 +276,7 @@ export async function handleUserMessage(opts: HandleOpts): Promise<string> {
       options: {
         systemPrompt,
         model: requestedModel,
+        maxTurns: parseInt(process.env.BOOP_DISPATCHER_MAX_TURNS ?? "4"),
         mcpServers: {
           "boop-memory": memoryServer,
           "boop-spawn": spawnServer,

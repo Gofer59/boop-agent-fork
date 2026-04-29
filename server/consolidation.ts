@@ -97,7 +97,7 @@ interface Challenge {
   severity: "low" | "medium" | "high";
 }
 
-const ADVERSARY_MODEL = process.env.BOOP_ADVERSARY_MODEL ?? "claude-haiku-4-5";
+const ADVERSARY_MODEL = process.env.BOOP_ADVERSARY_MODEL ?? "claude-haiku-4-5-20251001";
 const DEFAULT_MODEL = process.env.BOOP_MODEL ?? "claude-sonnet-4-6";
 
 interface Decision {
@@ -125,6 +125,8 @@ async function runLlm(
     options: {
       systemPrompt,
       model,
+      // Each consolidation phase is a single-shot JSON call — no tool loops needed.
+      maxTurns: parseInt(process.env.BOOP_CONSOLIDATION_MAX_TURNS ?? "1"),
       permissionMode: "bypassPermissions",
     },
   })) {

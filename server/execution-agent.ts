@@ -145,6 +145,7 @@ export async function spawnExecutionAgent(opts: SpawnOptions): Promise<SpawnResu
       options: {
         systemPrompt: EXECUTION_SYSTEM,
         model: requestedModel,
+        maxTurns: parseInt(process.env.BOOP_EXECUTION_MAX_TURNS ?? "8"),
         mcpServers,
         allowedTools,
         // Load .claude/skills/ so the model can invoke SKILL.md playbooks. Without
